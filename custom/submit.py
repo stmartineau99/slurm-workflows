@@ -29,7 +29,9 @@ def parse_args():
     )
     parser.add_argument("config", type=str, help="Path to TOML config file.")
     parser.add_argument("-p", "--project", type=str, required=True, help="Project name.")
-    parser.add_argument("--job", type=str, default=None, help="Submit only this job. By default, submit all jobs.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--job", type=str, default=None, help="Submit only this job. By default, submit all jobs.")
+    selection.add_argument("--start_at", type=str, default=None, help="Submit this job its dependencies as a chain.")
     parser.add_argument("--slurm_profile", type=str, default=None, help="Override slurm profile in config.")
     parser.add_argument("--allow_dirty", action="store_true", default=False,
                         help="Submit even if a tracked repository has uncommitted changes.")
@@ -47,18 +49,25 @@ def load_profile(name):
         return tomllib.load(f)
 
 
-def load_jobs(config_path, job=None):
+def load_jobs(config_path, job=None, start_at=None):
     with open(config_path, "rb") as f:
         jobs = tomllib.load(f).get("jobs")
     if not jobs:
         raise KeyError(f"No [jobs] table in {config_path}.")
 
     job_tables = {k: v for k, v in jobs.items() if isinstance(v, dict)}
-    if job is not None and job not in job_tables:
-        raise KeyError(f"No job '{job}' in {config_path}. Available: {', '.join(job_tables)}")
+    for name in (job, start_at):
+        if name is not None and name not in job_tables:
+            raise KeyError(f"No job '{name}' in {config_path}. Available: {', '.join(job_tables)}")
+
+    names = list(job_tables)
+    if job:
+        names = [job]
+    elif start_at:
+        names = names[names.index(start_at):]
 
     selected = []
-    for name in [job] if job else job_tables:
+    for name in names:
         spec = dict(job_tables[name])
         spec.setdefault("env", jobs.get("env"))
         if not spec["env"]:
@@ -122,7 +131,7 @@ def main():
     args, extra_args = parse_args()
 
     config_path = Path(args.config).resolve()
-    jobs = load_jobs(config_path, args.job)
+    jobs = load_jobs(config_path, args.job, args.start_at)
     if extra_args and len(jobs) > 1:
         raise ValueError(f"Extra arguments {extra_args} need a specific job. Select one with --job.")
     project = args.project
